@@ -1,41 +1,25 @@
 #include <iostream>
 #include <string>
 #include <sstream>
-#include <filesystem>
-#include <system_error>
+#include <vector>
 #include "wal/record.h"
-#include "wal/log_writer.h"
-#include "wal/log_reader.h"
+#include "db/db.h"
 
 using namespace std;
 
 int main() {
     const string wal_path = "db.log";
 
-    // read the log to handle torn-tail
-    size_t valid_bytes = 0;
-    vector<Record> initial_records = read_log(wal_path, &valid_bytes); // replay this for validity as well.
-
-    // resize files to cut off any partial records left by torn-tail bugs
-    error_code ec;
-    if (filesystem::exists(wal_path) && filesystem::file_size(wal_path) > valid_bytes) {
-        cerr << "WAL: dropping " << (filesystem::file_size(wal_path) - valid_bytes)
-             << " byte(s) of torn tail" << endl;
-        filesystem::resize_file(wal_path, valid_bytes, ec);
-        if (ec) {
-            cerr << "Killing process: unable to truncate WAL: " << ec.message() << endl;
-            return 1;
-        }
+    // startup (torn-tail truncation, opening the WAL, resuming seq) now in DB::open
+    DB db;
+    bool opened = db.open(wal_path);
+    if (db.dropped_bytes() > 0) {
+        cerr << "WAL: dropping " << db.dropped_bytes() << " byte(s) of torn tail ending" << endl;
     }
-
-    // the LogWriter will now append to the clean part of the torn tail. 
-    LogWriter w(wal_path);
-    if (!w.ok()) {
-        cerr << "Killing process: unable to open WAL" << endl;
+    if (!opened) {
+        cerr << "Killing process: " << db.error() << endl;
         return 1;
     }
-
-    uint64_t next_seq = initial_records.empty() ? 1 : initial_records.back().seq + 1;
 
     while (true) { 
         string input;
@@ -53,7 +37,16 @@ int main() {
                 return 0; // leaves both loops. destructor closes the file
             }
             if (cmd == "GET") {
-                cout << "GET: not implemented yet" << endl;
+                if (key.empty()) {
+                    cerr << "key must not be empty!" << endl;
+                    break;
+                }
+                string value;
+                if (db.get(key, value) == LookupStatus::Found) {
+                    cout << value << endl;
+                } else {
+                    cout << "(not found)" << endl; // Deleted and NotFound look the same
+                }
                 break;
             }
             if (cmd == "SCAN") {
@@ -61,7 +54,7 @@ int main() {
                 break;
             }
             if (cmd == "DUMP") {
-                vector<Record> records = read_log(wal_path);
+                vector<Record> records = db.dump();
                 if (records.empty()) cout << "(log is empty)" << endl;
                 for (const Record& rec : records) {
                     if (rec.operation == RecordType::Put) {
@@ -73,13 +66,13 @@ int main() {
                 break;
             }
 
-            Record r;
+            RecordType op;
 
             if (cmd == "UPDATE" || cmd == "PUT") {
-                r.operation = RecordType::Put;
+                op = RecordType::Put;
             }
             else if (cmd == "DELETE") {
-                r.operation = RecordType::Delete;
+                op = RecordType::Delete;
             }
             else {
                 cerr << "invalid operation type." << endl;
@@ -91,12 +84,8 @@ int main() {
                 break;
             }
 
-            r.key = key;
-            r.value = val;
-            r.seq = next_seq;
-            next_seq++;
-
-            bool worked = w.append(r);
+            // DB builds the record, assigns the seq number and appends it to the WAL
+            bool worked = (op == RecordType::Put) ? db.put(key, val) : db.del(key);
             if (!worked) {
                 cerr << "Killing process: unable to write command to WAL" << endl;
                 return 1;

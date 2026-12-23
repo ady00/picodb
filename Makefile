@@ -9,7 +9,7 @@ ifeq ($(MODE),asan)
   LDFLAGS  += -fsanitize=address,undefined
 endif
 
-LIB_SRCS := $(wildcard src/util/*.cpp src/wal/*.cpp)
+LIB_SRCS := $(wildcard src/util/*.cpp src/wal/*.cpp src/db/*.cpp src/memtable/*.cpp)
 LIB_OBJS := $(LIB_SRCS:%.cpp=$(BUILD)/%.o)
 MAIN_OBJ := $(BUILD)/src/cli/main.o
 BIN      := $(BUILD)/picodb

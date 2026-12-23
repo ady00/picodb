@@ -10,6 +10,7 @@
 #include "wal/log_reader.h"
 #include "wal/log_writer.h"
 #include "wal/record.h"
+#include "memtable/memtable.h"
 
 using namespace std;
 
@@ -122,6 +123,37 @@ int main() {
     assert(valid == read_file(path).size());                     // whole file is clean now
 
     filesystem::remove(path);
+
+    // --- MemTable ---
+    {
+        MemTable m;
+        string v;
+        assert(m.get("a", v) == LookupStatus::NotFound);          // empty table
+
+        m.put("a", "1");
+        assert(m.get("a", v) == LookupStatus::Found && v == "1");
+
+        m.put("a", "2");                                          // overwrite
+        assert(m.get("a", v) == LookupStatus::Found && v == "2");
+
+        m.del("a");                                               // tombstone, not erase
+        assert(m.get("a", v) == LookupStatus::Deleted);
+
+        m.put("a", "3");                                          // put after delete revives it
+        assert(m.get("a", v) == LookupStatus::Found && v == "3");
+
+        m.del("never_written");                                   // delete of an absent key still
+        assert(m.get("never_written", v) == LookupStatus::Deleted); // leaves a tombstone
+
+        assert(m.get("zzz", v) == LookupStatus::NotFound);        // never seen
+
+        m.put("empty", "");                                       // empty value != deleted
+        v = "sentinel";
+        assert(m.get("empty", v) == LookupStatus::Found && v.empty());
+
+        v = "unchanged";                                          // non-Found leaves value_out alone
+        assert(m.get("zzz", v) == LookupStatus::NotFound && v == "unchanged");
+    }
 
     cout << endl << "------ALL TESTS PASSED-----" << endl << endl;
 }
