@@ -31,9 +31,7 @@ public:
     bool put(const std::string& key, const std::string& value); // PUT / UPDATE
     bool del(const std::string& key);                           // DELETE
 
-    // GET: Found fills value_out; Deleted (tombstone) and NotFound (never written) don't.
-    // Stage 2: memtable only. Stage 5: memtable, then SSTables newest -> oldest.
-    LookupStatus get(const std::string& key, std::string& value_out) const;
+    LookupStatus get(const std::string& key, std::string& value_out) const; // GET VALUE
 
     std::vector<Record> dump() const; // dump all WAL records in sequence order
 };

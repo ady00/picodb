@@ -3,7 +3,17 @@
 #include <iterator>
 #include <utility>
 
-std::vector<Record> read_log(const std::string& path, size_t* valid_bytes) {
+// STOP-REASON: is there an intact record starting at ANY offset in data[from, end)?
+bool intact_record_after(const std::string& data, size_t from) {
+    Record scratch;
+    size_t used = 0;
+    for (size_t i = from; i < data.size(); ++i) {
+        if (decode_record(data.data() + i, data.size() - i, scratch, used)) return true;
+    }
+    return false;
+}
+
+std::vector<Record> read_log(const std::string& path, size_t* valid_bytes, LogEnd* end) {
     std::ifstream in(path, std::ios::binary);
     std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 
@@ -19,5 +29,16 @@ std::vector<Record> read_log(const std::string& path, size_t* valid_bytes) {
 
     // pos marks the end of the last intact record (for torn-tail management)
     if (valid_bytes) *valid_bytes = pos;
+
+    // STOP-REASON: classify why the loop stopped (only computed if the caller asked)
+    if (end) {
+        if (pos == data.size()) {
+            *end = LogEnd::Clean;                       // consumed everything
+        } else if (intact_record_after(data, pos + 1)) {
+            *end = LogEnd::Corrupt;                     // good data exists beyond the bad record
+        } else {
+            *end = LogEnd::TornTail;                    // only junk from here.
+        }
+    }
     return records;
 }

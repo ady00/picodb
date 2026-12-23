@@ -10,7 +10,15 @@ bool DB::open(const string& wal_path) {
 
     // read the log to handle torn-tail
     size_t valid_bytes = 0;
-    vector<Record> initial_records = read_log(wal_path_, &valid_bytes); // replay this for validity as well.
+    LogEnd log_end = LogEnd::Clean;
+    vector<Record> initial_records = read_log(wal_path_, &valid_bytes, &log_end); // replay this for validity as well.
+
+    // CORRUPTION POLICY: torn tail vs corrupted data checker
+    if (log_end == LogEnd::Corrupt) {
+        error_ = "WAL corrupt at byte " + to_string(valid_bytes) +
+                 " (intact records follow it); refusing to open, nothing was truncated";
+        return false;
+    }
 
     for (auto& record : initial_records) {
         if (record.operation == RecordType::Put) {

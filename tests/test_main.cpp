@@ -14,6 +14,8 @@
 
 using namespace std;
 
+void run_corruption_tests(); // defined in tests/corruption_test.cpp
+
 static string read_file(const string& path) {
     ifstream in(path, ios::binary);
     return string(istreambuf_iterator<char>(in), istreambuf_iterator<char>());
@@ -154,6 +156,9 @@ int main() {
         v = "unchanged";                                          // non-Found leaves value_out alone
         assert(m.get("zzz", v) == LookupStatus::NotFound && v == "unchanged");
     }
+
+    // --- corruption (tests/corruption_test.cpp) ---
+    run_corruption_tests();
 
     cout << endl << "------ALL TESTS PASSED-----" << endl << endl;
 }
