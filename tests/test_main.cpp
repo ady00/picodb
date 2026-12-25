@@ -15,6 +15,8 @@
 using namespace std;
 
 void run_corruption_tests(); // defined in tests/corruption_test.cpp
+void run_sstable_tests();    // defined in tests/sstable_test.cpp
+void run_db_tests();         // defined in tests/db_test.cpp
 
 static string read_file(const string& path) {
     ifstream in(path, ios::binary);
@@ -159,6 +161,12 @@ int main() {
 
     // --- corruption (tests/corruption_test.cpp) ---
     run_corruption_tests();
+
+    // --- sstable (tests/sstable_test.cpp) ---
+    run_sstable_tests();
+
+    // --- DB with tables (tests/db_test.cpp) ---
+    run_db_tests();
 
     cout << endl << "------ALL TESTS PASSED-----" << endl << endl;
 }

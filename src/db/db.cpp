@@ -1,12 +1,60 @@
 #include "db/db.h"
+#include <cstdio>
+#include <fcntl.h>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
+#include <unistd.h>
+#include "sstable/table_builder.h"
+#include "util/file.h"
 #include "wal/log_reader.h"
 
 using namespace std;
 
-bool DB::open(const string& wal_path) {
+// MANIFEST format (text):   next_file 3 / last_seq 120 / table 000001.sst / table 000002.sst
+// A missing MANIFEST means a fresh database.
+
+static bool read_manifest(const string& path, uint64_t& next_file, uint64_t& last_seq, vector<string>& tables) {
+    if (!filesystem::exists(path)) {
+        return true;
+    }
+    ifstream in(path);
+    string word;
+    while (in >> word) {
+        if (word == "next_file") {
+            in >> next_file;
+        } else if (word == "last_seq") {
+            in >> last_seq;
+        } else if (word == "table") {
+            string name;
+            in >> name;
+            tables.push_back(name);
+        } else {
+            return false;
+        }
+    }
+    return in.eof(); // stopped at the end?
+}
+
+bool DB::open(const string& wal_path, size_t flush_bytes) {
     wal_path_ = wal_path;
+    flush_bytes_ = flush_bytes;
+
+    // load the tables listed in the MANIFEST
+    uint64_t last_seq = 0;
+    vector<string> table_names;
+    if (!read_manifest(file_path("MANIFEST"), next_file_, last_seq, table_names)) {
+        error_ = "MANIFEST is unreadable";
+        return false;
+    }
+    for (const string& name : table_names) {
+        TableReader t;
+        if (!t.open(file_path(name))) {
+            error_ = "table " + name + " is missing or corrupt";
+            return false;
+        }
+        tables_.push_back(t);
+    }
 
     // read the log to handle torn-tail
     size_t valid_bytes = 0;
@@ -45,12 +93,20 @@ bool DB::open(const string& wal_path) {
     }
 
     next_seq_ = initial_records.empty() ? 1 : initial_records.back().seq + 1;
+    if (last_seq + 1 > next_seq_) {
+        next_seq_ = last_seq + 1; // the WAL was emptied by a flush; continue from the MANIFEST
+    }
     return true;
 }
 
 // getters
 const string& DB::error() const { return error_; }
 size_t DB::dropped_bytes() const { return dropped_bytes_; }
+size_t DB::table_count() const { return tables_.size(); }
+
+string DB::file_path(const string& name) const {
+    return (filesystem::path(wal_path_).parent_path() / name).string();
+}
 
 bool DB::put(const string& key, const string& value) { return append(RecordType::Put, key, value); }
 bool DB::del(const string& key) { return append(RecordType::Delete, key, ""); }
@@ -69,11 +125,104 @@ bool DB::append(RecordType op, const string& key, const string& value) {
     if (op == RecordType::Put) mem_.put(key, value);
     else if (op == RecordType::Delete) mem_.del(key);
 
+    if (mem_.approximate_bytes() >= flush_bytes_) {
+        if (!flush()) return false;
+    }
+
     return true; 
 }
 
+// table on disk -> MANIFEST -> empty the WAL.
+bool DB::flush() {
+    string name = to_string(next_file_);
+    if (name.size() < 6) {
+        name = string(6 - name.size(), '0') + name;
+    }
+    name += ".sst";
+
+    TableBuilder builder;
+    for (const auto& [key, entry] : mem_.entries()) {
+        if (entry.isDeleted) {
+            builder.add(key, RecordType::Delete, "");
+        } else {
+            builder.add(key, RecordType::Put, entry.val);
+        }
+    }
+    if (!builder.finish(file_path(name))) {
+        error_ = "unable to write " + name;
+        return false;
+    }
+
+    TableReader table;
+    if (!table.open(file_path(name))) {
+        error_ = "unable to read back " + name;
+        return false;
+    }
+    tables_.push_back(table);
+    next_file_++;
+
+    if (!write_manifest()) { // confirm SST shows up for future
+        error_ = "unable to write MANIFEST";
+        return false;
+    }
+
+    // everything in the WAL is now in a table. empty it
+    writer_.reset();
+    error_code ec;
+    filesystem::resize_file(wal_path_, 0, ec);
+    if (ec) {
+        error_ = "unable to empty WAL: " + ec.message();
+        return false;
+    }
+    writer_.emplace(wal_path_); // its constructor fsyncs, making the truncation durable
+    if (!writer_->ok()) {
+        error_ = "unable to reopen WAL";
+        return false;
+    }
+
+    mem_ = MemTable{}; // new memtable
+    return true;
+}
+
+// Write MANIFEST.tmp, fsync, then rename over MANIFEST: a crash leaves the old one or the new one.
+bool DB::write_manifest() {
+    string text = "next_file " + to_string(next_file_) + "\n";
+    text += "last_seq " + to_string(next_seq_ - 1) + "\n";
+    for (const TableReader& t : tables_) {
+        text += "table " + filesystem::path(t.path()).filename().string() + "\n";
+    }
+
+    string final_path = file_path("MANIFEST");
+    string tmp_path = final_path + ".tmp";
+    int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644); // :: needed: DB has its own open()
+    if (fd < 0) {
+        return false;
+    }
+    bool ok = write_all(fd, text.data(), text.size()) && sync_to_disk(fd);
+    ::close(fd);
+    if (!ok) {
+        return false;
+    }
+    if (::rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+        return false;
+    }
+    return sync_dir(final_path);
+}
+
+// Newest data wins
+// memtable first THEN tables from newest to oldest.
 LookupStatus DB::get(const string& key, string& value_out) const {
-    return mem_.get(key, value_out);
+    LookupStatus status = mem_.get(key, value_out);
+    if (status != LookupStatus::NotFound) {
+        return status;
+    }
+    for (size_t i = tables_.size(); i > 0; --i) { // reverse order 
+        status = tables_[i - 1].get(key, value_out);
+        if (status != LookupStatus::NotFound) {
+            return status;
+        }
+    }
+    return LookupStatus::NotFound;
 }
 
 vector<Record> DB::dump() const { return read_log(wal_path_); } // reads the full log in sequential order.

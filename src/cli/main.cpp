@@ -12,7 +12,7 @@ int main() {
 
     // startup (torn-tail truncation, opening the WAL, resuming seq) now in DB::open
     DB db;
-    bool opened = db.open(wal_path);
+    bool opened = db.open(wal_path); // change to (wal_path, 20) to test bytes
     if (db.dropped_bytes() > 0) {
         cerr << "WAL: dropping " << db.dropped_bytes() << " byte(s) of torn tail ending" << endl;
     }
