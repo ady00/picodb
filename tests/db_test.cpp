@@ -77,5 +77,20 @@ void run_db_tests() {
         assert(db.error().find("000001.sst") != string::npos);
     }
 
+    // 4. LOCK: a second DB on the same directory is refused until the first one closes
+    filesystem::remove_all(kDir);
+    filesystem::create_directories(kDir);
+    {
+        DB first;
+        assert(first.open(kWal, kTinyFlush));
+        DB second;
+        assert(!second.open(kWal, kTinyFlush));
+        assert(second.error().find("LOCK") != string::npos);
+    }
+    {
+        DB again;
+        assert(again.open(kWal, kTinyFlush)); // first was destroyed, so the lock is free
+    }
+
     filesystem::remove_all(kDir);
 }

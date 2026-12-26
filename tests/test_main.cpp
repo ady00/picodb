@@ -17,6 +17,7 @@ using namespace std;
 void run_corruption_tests(); // defined in tests/corruption_test.cpp
 void run_sstable_tests();    // defined in tests/sstable_test.cpp
 void run_db_tests();         // defined in tests/db_test.cpp
+void run_oracle_tests();     // defined in tests/oracle_test.cpp
 
 static string read_file(const string& path) {
     ifstream in(path, ios::binary);
@@ -167,6 +168,9 @@ int main() {
 
     // --- DB with tables (tests/db_test.cpp) ---
     run_db_tests();
+
+    // --- random ops vs std::map (tests/oracle_test.cpp) ---
+    run_oracle_tests();
 
     cout << endl << "------ALL TESTS PASSED-----" << endl << endl;
 }

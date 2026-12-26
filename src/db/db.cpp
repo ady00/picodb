@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <sys/file.h>
 #include <system_error>
 #include <unistd.h>
 #include "sstable/table_builder.h"
@@ -39,6 +40,13 @@ static bool read_manifest(const string& path, uint64_t& next_file, uint64_t& las
 bool DB::open(const string& wal_path, size_t flush_bytes) {
     wal_path_ = wal_path;
     flush_bytes_ = flush_bytes;
+
+    // One process per directory
+    lock_fd_ = ::open(file_path("LOCK").c_str(), O_RDWR | O_CREAT, 0644);
+    if (lock_fd_ < 0 || ::flock(lock_fd_, LOCK_EX | LOCK_NB) != 0) {
+        error_ = "unable to lock " + file_path("LOCK") + " (is another picodb using this directory?)";
+        return false;
+    }
 
     // load the tables listed in the MANIFEST
     uint64_t last_seq = 0;
@@ -97,6 +105,10 @@ bool DB::open(const string& wal_path, size_t flush_bytes) {
         next_seq_ = last_seq + 1; // the WAL was emptied by a flush; continue from the MANIFEST
     }
     return true;
+}
+
+DB::~DB() {
+    if (lock_fd_ >= 0) ::close(lock_fd_);
 }
 
 // getters

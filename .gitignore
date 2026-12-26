@@ -2,3 +2,9 @@ build/
 *.log
 CLAUDE.md
 .vscode/
+*.sst
+MANIFEST
+MANIFEST.tmp
+db_test_dir/
+*_test.logLOCK
+oracle_test_dir/
