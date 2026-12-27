@@ -7,13 +7,17 @@
 #include <string>
 #include <unistd.h>
 
-// Writes all n bytes; write() may write only part of them per call.
+// DURABLE FILE WRITES to DISK.
+// SHARED POSIX HELPERS CALLED BY TABLEBUILDER/DB CLASSES.
+
+// Writes all n bytes
+// write() may write only part of them per call
 inline bool write_all(int fd, const char* data, size_t n) {
     size_t done = 0;
     while (done < n) {
         ssize_t w = ::write(fd, data + done, n - done);
         if (w < 0 && errno == EINTR) continue; // interrupted by a signal: retry
-        if (w < 0) return false;
+        if (w < 0) return false; // other error - caller must retry
         done += static_cast<size_t>(w);
     }
     return true;

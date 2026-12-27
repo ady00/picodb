@@ -6,5 +6,6 @@ CLAUDE.md
 MANIFEST
 MANIFEST.tmp
 db_test_dir/
-*_test.logLOCK
+*_test.log
+LOCK
 oracle_test_dir/

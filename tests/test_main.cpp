@@ -7,6 +7,7 @@
 #include <string>
 #include "util/coding.h"
 #include "util/crc32.h"
+#include "util/hash.h"
 #include "wal/log_reader.h"
 #include "wal/log_writer.h"
 #include "wal/record.h"
@@ -55,6 +56,12 @@ int main() {
     assert(crc32(string("123456789")) == 0xCBF43926u);
     assert(crc32("\xFF", 1) == 0xFF000000u);
     assert(crc32("abc", 3) != crc32("abd", 3));
+
+    // --- fnv1a (standard FNV-1a 32-bit test vectors; if these change, every filter on disk is wrong) ---
+    assert(fnv1a("") == 0x811c9dc5u);
+    assert(fnv1a("a") == 0xe40c292cu);
+    assert(fnv1a("foobar") == 0xbf9cf968u);
+    assert(fnv1a(string("foobar")) == fnv1a("foobarXYZ", 6));   // string and (ptr, len) agree
 
     // --- encode_record ---
     Record r1 = {RecordType::Put, 1, "name", "alice"};
