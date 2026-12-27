@@ -19,6 +19,7 @@ void run_corruption_tests(); // defined in tests/corruption_test.cpp
 void run_sstable_tests();    // defined in tests/sstable_test.cpp
 void run_db_tests();         // defined in tests/db_test.cpp
 void run_oracle_tests();     // defined in tests/oracle_test.cpp
+void run_bloom_tests();      // defined in tests/bloom_test.cpp
 
 static string read_file(const string& path) {
     ifstream in(path, ios::binary);
@@ -169,6 +170,9 @@ int main() {
 
     // --- corruption (tests/corruption_test.cpp) ---
     run_corruption_tests();
+
+    // --- bloom filter (tests/bloom_test.cpp) ---
+    run_bloom_tests();
 
     // --- sstable (tests/sstable_test.cpp) ---
     run_sstable_tests();

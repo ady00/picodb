@@ -27,8 +27,12 @@ public:
 
     const std::string& path() const { return path_; }
     const std::vector<IndexEntry>& index() const { return index_; }
+    const std::string& filter() const { return filter_; }      // bloom bits | k (crc removed)
+    uint64_t blocks_read() const { return blocks_read_; }       // data blocks get() read from disk
 
 private:
     std::string path_;
     std::vector<IndexEntry> index_; // sorted by last_key
+    std::string filter_;
+    mutable uint64_t blocks_read_ = 0; // mutable: get() is const but still counts
 };

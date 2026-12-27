@@ -3,6 +3,7 @@
 #include <fstream>
 #include <system_error>
 #include <utility>
+#include "sstable/bloom.h"
 #include "sstable/table_builder.h" // kMagic, kFooterSize, RecordType
 #include "util/coding.h"
 #include "util/crc32.h"
@@ -61,23 +62,35 @@ bool TableReader::open(const string& path) {
         return false;
     }
 
-    // footer: index_offset(8) index_size(8) magic(8)
-    uint64_t footer_start = size - TableBuilder::kFooterSize; // 24 bytes for nwo 
+    // footer: filter_offset(8) filter_size(8) index_offset(8) index_size(8) magic(8)
+    uint64_t footer_start = size - TableBuilder::kFooterSize;
     string footer;
     if (!read_at(path, footer_start, TableBuilder::kFooterSize, footer)) {
         return false;
     }
-    uint64_t index_offset = read_64b(footer.data());
-    uint64_t index_size = read_64b(footer.data() + 8);
-    uint64_t magic = read_64b(footer.data() + 16);
+    uint64_t filter_offset = read_64b(footer.data());
+    uint64_t filter_size = read_64b(footer.data() + 8);
+    uint64_t index_offset = read_64b(footer.data() + 16);
+    uint64_t index_size = read_64b(footer.data() + 24);
+    uint64_t magic = read_64b(footer.data() + 32);
     if (magic != TableBuilder::kMagic) {
         return false;
     }
 
-    // the index must end exactly where the footer starts (subtraction can't overflow)
-    if (index_offset > footer_start || index_size != footer_start - index_offset || index_size < 4) {
+    // index, then filter, then footer, with no gaps (each subtraction is checked first, so no overflow)
+    // filter is at least k(1) + crc(4)
+    if (filter_offset > footer_start || filter_size != footer_start - filter_offset || filter_size < 5) {
         return false;
     }
+    if (index_offset > filter_offset || index_size != filter_offset - index_offset || index_size < 4) {
+        return false;
+    }
+
+    string filter;
+    if (!read_at(path, filter_offset, filter_size, filter) || !crc_ok(filter)) {
+        return false;
+    }
+    filter.resize(filter.size() - 4); // drop the crc: bits | k
 
     string index;
     if (!read_at(path, index_offset, index_size, index) || !crc_ok(index)) {
@@ -114,11 +127,16 @@ bool TableReader::open(const string& path) {
     }
 
     index_ = std::move(entries); // constant instead of recopying
+    filter_ = std::move(filter);
     path_ = path;
     return true;
 }
 
 LookupStatus TableReader::get(const string& key, string& value_out) const {
+    if (!may_contain(filter_, key)) {
+        return LookupStatus::NotFound; // bloom filter: DEF not here, skip
+    }
+
     // binary search: the first block whose last_key >= key is the only one that can hold it
     size_t left = 0;
     size_t right = index_.size(); // right == size() means "no such block"
@@ -136,6 +154,7 @@ LookupStatus TableReader::get(const string& key, string& value_out) const {
     const IndexEntry& e = index_[left];
 
     string block;
+    blocks_read_++;
     if (!read_at(path_, e.offset, e.size, block) || !crc_ok(block)) {
         return LookupStatus::Corrupt;
     }

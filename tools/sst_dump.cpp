@@ -23,6 +23,9 @@ int main(int argc, char** argv) {
 
         cout << path << ": " << filesystem::file_size(path) << " bytes, "
              << table.index().size() << " block(s)" << endl;
+        const string& f = table.filter();
+        cout << "filter: " << f.size() - 1 << " bytes (" << (f.size() - 1) * 8 << " bits), k = "
+             << static_cast<int>(static_cast<unsigned char>(f.back())) << endl;
         cout << "index:" << endl;
         for (size_t b = 0; b < table.index().size(); ++b) {
             const TableReader::IndexEntry& e = table.index()[b];

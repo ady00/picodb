@@ -1,6 +1,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <string>
 #include "sstable/table_builder.h"
@@ -35,7 +36,8 @@ void run_sstable_tests() {
         b.add("date", RecordType::Put, "brown");
         b.add("fig", RecordType::Put, "purple");
         assert(b.finish(kSst));
-        assert(slurp(kSst).size() == 89 + 4 + 27 + 24); // entries + crc, index, footer
+        // entries + crc, index, filter (64-bit minimum = 8 bytes, k, crc), footer
+        assert(slurp(kSst).size() == 89 + 4 + 27 + (8 + 1 + 4) + 40);
 
         TableReader r;
         assert(r.open(kSst));
@@ -75,6 +77,15 @@ void run_sstable_tests() {
         assert(r.get("key", v) == LookupStatus::NotFound);
         assert(r.get("key00042x", v) == LookupStatus::NotFound);
         assert(r.get("key99999", v) == LookupStatus::NotFound);
+
+        // Stage 6 measurement: missing keys inside the key range skip almost every block read
+        uint64_t before = r.blocks_read();
+        for (int i = 0; i < 3000; ++i) {
+            assert(r.get(key_for(i) + "x", v) == LookupStatus::NotFound);
+        }
+        uint64_t reads = r.blocks_read() - before;
+        assert(reads < 3000 * 2 / 100); // about 1% expected; 3000 without the filter
+        cout << "sstable: " << reads << " block reads for 3000 missing keys (filter skipped the rest)" << endl;
     }
 
     // 3. damage: open() rejects a bad footer/index; get() reports a bad block
@@ -93,6 +104,11 @@ void run_sstable_tests() {
         assert(!r.open("no_such_file.sst"));
         spit(kSst, "tiny");
         assert(!r.open(kSst));
+
+        bad = good;
+        bad[bad.size() - TableBuilder::kFooterSize - 6] ^= 0x01; // inside the filter bits
+        spit(kSst, bad);
+        assert(!r.open(kSst)); // filter crc catches it
 
         bad = good;
         bad[10] ^= 0x01; // inside block 0
