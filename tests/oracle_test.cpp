@@ -78,6 +78,7 @@ void run_oracle_tests() {
             CHECK(db->open(kWal, kFlush));
             reopens++;
         }
+        CHECK(db->table_count() < 4); // compaction runs at 4 tables (DB::kCompactTrigger)
     }
 
     // final sweep: every key, plus one never written, after one last restart

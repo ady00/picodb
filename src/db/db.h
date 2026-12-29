@@ -16,6 +16,7 @@ private:
     bool append(RecordType op, const std::string& key, const std::string& value); // add a record to WAL
     bool flush();                                                                 // memtable -> new .sst, then empty WAL + memtable
     bool write_manifest();
+    bool compact(); // merge every table into one (runs after a flush once there are kCompactTrigger tables)
     std::string file_path(const std::string& name) const; // name inside the WAL's directory
 
     std::string wal_path_;
@@ -28,6 +29,7 @@ private:
     size_t flush_bytes_ = kFlushBytes;
     std::vector<TableReader> tables_; // oldest first
     uint64_t next_file_ = 1; // next sst #
+    static constexpr size_t kCompactTrigger = 4; // compact once K many tables exist
     int lock_fd_ = -1; // holds the LOCK file's flock for the DB's lifetime
 
 public:

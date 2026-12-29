@@ -25,6 +25,14 @@ public:
     bool for_each(const std::function<void(const std::string& key, RecordType type,
                                            const std::string& value)>& fn) const;
 
+    struct Row {
+        std::string key;
+        RecordType type;
+        std::string value;
+    };
+    // Appends every entry to out, in key order. False if a block is corrupt (used by compaction).
+    bool read_all(std::vector<Row>& out) const;
+
     const std::string& path() const { return path_; }
     const std::vector<IndexEntry>& index() const { return index_; }
     const std::string& filter() const { return filter_; }      // bloom bits | k (crc removed)

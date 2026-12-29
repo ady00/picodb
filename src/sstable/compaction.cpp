@@ -28,7 +28,7 @@ bool merge_tables(const vector<const TableReader*>& inputs, bool drop_tombstones
             }
         }
         if (winner == none) {
-            break;
+            break; // done
         }
         const TableReader::Row& e = tables[winner][pos[winner]];
 

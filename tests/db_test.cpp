@@ -31,7 +31,7 @@ void run_db_tests() {
         for (int i = 0; i < 50; ++i) {
             assert(db.put("k" + to_string(i), "v" + to_string(i)));
         }
-        assert(db.table_count() >= 3);
+        assert(db.table_count() >= 1 && db.table_count() < 4); // compaction keeps it bounded
         assert(sst_files() == static_cast<int>(db.table_count()));
         assert(filesystem::exists(kDir + "/MANIFEST"));
 
@@ -70,11 +70,15 @@ void run_db_tests() {
 
     // 3. a table listed in the MANIFEST that's damaged: refuse to open
     {
-        string first = kDir + "/000001.sst";
-        filesystem::resize_file(first, filesystem::file_size(first) - 1);
+        string victim;
+        for (const auto& f : filesystem::directory_iterator(kDir)) {
+            if (f.path().extension() == ".sst") victim = f.path().string(); // compaction renamed things: pick any live table
+        }
+        assert(!victim.empty());
+        filesystem::resize_file(victim, filesystem::file_size(victim) - 1);
         DB db;
         assert(!db.open(kWal, kTinyFlush));
-        assert(db.error().find("000001.sst") != string::npos);
+        assert(db.error().find(filesystem::path(victim).filename().string()) != string::npos);
     }
 
     // 4. LOCK: a second DB on the same directory is refused until the first one closes

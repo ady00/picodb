@@ -6,6 +6,7 @@
 #include <sys/file.h>
 #include <system_error>
 #include <unistd.h>
+#include "sstable/compaction.h"
 #include "sstable/table_builder.h"
 #include "util/file.h"
 #include "wal/log_reader.h"
@@ -193,10 +194,71 @@ bool DB::flush() {
     }
 
     mem_ = MemTable{}; // new memtable
+
+    if (tables_.size() >= kCompactTrigger) {
+        return compact();
+    }
     return true;
 }
 
-// Write MANIFEST.tmp, fsync, then rename over MANIFEST: a crash leaves the old one or the new one.
+static string table_name(uint64_t n) {
+    string name = to_string(n);
+    if (name.size() < 6) {
+        name = string(6 - name.size(), '0') + name;
+    }
+    return name + ".sst";
+}
+
+// Full compaction
+bool DB::compact() {
+    vector<const TableReader*> inputs;
+    for (size_t i = tables_.size(); i > 0; --i) {
+        inputs.push_back(&tables_[i - 1]); // newest first
+    }
+
+    // drop tombstones: every table is an input, so no older copy can exist anywhere
+    TableBuilder builder;
+    size_t added = 0;
+    if (!merge_tables(inputs, true, builder, added)) {
+        error_ = "compaction: corrupt input table";
+        return false;
+    }
+
+    vector<TableReader> merged;
+    if (added > 0) {
+        string name = table_name(next_file_);
+        if (!builder.finish(file_path(name))) {
+            error_ = "compaction: unable to write " + name;
+            return false;
+        }
+        TableReader table;
+        if (!table.open(file_path(name))) {
+            error_ = "compaction: unable to read back " + name;
+            return false;
+        }
+        merged.push_back(table);
+        next_file_++;
+    }
+
+    vector<string> old_paths;
+    for (const TableReader& t : tables_) {
+        old_paths.push_back(t.path());
+    }
+    tables_ = std::move(merged); // inputs now points at destroyed TableReaders
+
+    if (!write_manifest()) {
+        error_ = "compaction: unable to write MANIFEST";
+        return false;
+    }
+
+    for (const string& path : old_paths) {
+        error_code ec;
+        filesystem::remove(path, ec); 
+    }
+    return true;
+}
+
+// Write MANIFEST.tmp. fsync. then rename old MANIFEST
 bool DB::write_manifest() {
     string text = "next_file " + to_string(next_file_) + "\n";
     text += "last_seq " + to_string(next_seq_ - 1) + "\n";
