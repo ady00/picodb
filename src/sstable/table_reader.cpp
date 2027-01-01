@@ -202,22 +202,30 @@ bool TableReader::for_each(const function<void(const string&, RecordType, const 
 }
 
 bool TableReader::read_all(vector<Row>& out) const {
-    for (const IndexEntry& e : index_) {
-        string block;
-        if (!read_at(path_, e.offset, e.size, block) || !crc_ok(block)) {
+    for (size_t i = 0; i < index_.size(); i++) {
+        if (!read_block(i, out)) {
             return false;
         }
-        const char* p = block.data();
-        size_t remaining = block.size() - 4;
-        Row row;
-        uint8_t type;
-        while (remaining > 0) {
-            if (!next_entry(p, remaining, type, row.key, row.value)) {
-                return false;
-            }
-            row.type = static_cast<RecordType>(type);
-            out.push_back(row);
+    }
+    return true;
+}
+
+bool TableReader::read_block(size_t i, vector<Row>& out) const {
+    const IndexEntry& e = index_[i];
+    string block;
+    if (!read_at(path_, e.offset, e.size, block) || !crc_ok(block)) {
+        return false;
+    }
+    const char* p = block.data();
+    size_t remaining = block.size() - 4;
+    Row row;
+    uint8_t type;
+    while (remaining > 0) {
+        if (!next_entry(p, remaining, type, row.key, row.value)) {
+            return false;
         }
+        row.type = static_cast<RecordType>(type);
+        out.push_back(row);
     }
     return true;
 }

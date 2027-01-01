@@ -13,10 +13,12 @@
 
 using namespace std;
 
-// MANIFEST format (text):   next_file 3 / last_seq 120 / table 000001.sst / table 000002.sst
+// MANIFEST format (text):   next_file 9 / last_seq 120 / table 0 000007.sst / table 1 000005.sst
+// "table <level> <file>", listed level by level, oldest first within a level.
 // A missing MANIFEST means a fresh database.
 
-static bool read_manifest(const string& path, uint64_t& next_file, uint64_t& last_seq, vector<string>& tables) {
+static bool read_manifest(const string& path, uint64_t& next_file, uint64_t& last_seq,
+                          vector<pair<size_t, string>>& tables) {
     if (!filesystem::exists(path)) {
         return true;
     }
@@ -28,9 +30,10 @@ static bool read_manifest(const string& path, uint64_t& next_file, uint64_t& las
         } else if (word == "last_seq") {
             in >> last_seq;
         } else if (word == "table") {
+            size_t level = 0;
             string name;
-            in >> name;
-            tables.push_back(name);
+            in >> level >> name;
+            tables.push_back({level, name});
         } else {
             return false;
         }
@@ -51,18 +54,21 @@ bool DB::open(const string& wal_path, size_t flush_bytes) {
 
     // load the tables listed in the MANIFEST
     uint64_t last_seq = 0;
-    vector<string> table_names;
+    vector<pair<size_t, string>> table_names;
     if (!read_manifest(file_path("MANIFEST"), next_file_, last_seq, table_names)) {
         error_ = "MANIFEST is unreadable";
         return false;
     }
-    for (const string& name : table_names) {
+    for (const auto& [level, name] : table_names) {
         TableReader t;
         if (!t.open(file_path(name))) {
             error_ = "table " + name + " is missing or corrupt";
             return false;
         }
-        tables_.push_back(t);
+        if (levels_.size() <= level) {
+            levels_.resize(level + 1);
+        }
+        levels_[level].push_back(t);
     }
 
     // read the log to handle torn-tail
@@ -115,7 +121,22 @@ DB::~DB() {
 // getters
 const string& DB::error() const { return error_; }
 size_t DB::dropped_bytes() const { return dropped_bytes_; }
-size_t DB::table_count() const { return tables_.size(); }
+size_t DB::level_count() const { return levels_.size(); }
+
+size_t DB::table_count(size_t level) const {
+    if (level >= levels_.size()) {
+        return 0;
+    }
+    return levels_[level].size();
+}
+
+size_t DB::table_count() const {
+    size_t n = 0;
+    for (const auto& level : levels_) {
+        n += level.size();
+    }
+    return n;
+}
 
 string DB::file_path(const string& name) const {
     return (filesystem::path(wal_path_).parent_path() / name).string();
@@ -171,7 +192,10 @@ bool DB::flush() {
         error_ = "unable to read back " + name;
         return false;
     }
-    tables_.push_back(table);
+    if (levels_.empty()) {
+        levels_.emplace_back();
+    }
+    levels_[0].push_back(table);
     next_file_++;
 
     if (!write_manifest()) { // confirm SST shows up for future
@@ -195,10 +219,7 @@ bool DB::flush() {
 
     mem_ = MemTable{}; // new memtable
 
-    if (tables_.size() >= kCompactTrigger) {
-        return compact();
-    }
-    return true;
+    return compact_levels();
 }
 
 static string table_name(uint64_t n) {
@@ -209,17 +230,36 @@ static string table_name(uint64_t n) {
     return name + ".sst";
 }
 
-// Full compaction
-bool DB::compact() {
+// leveled compaction a la RocksDB (also better for space/preventing bottleneck pushes)
+// levels_ can grow inside the loop, so the size is re-read every pass.
+bool DB::compact_levels() {
+    for (int level = 0; level < levels_.size(); level++) {
+        if (levels_[level].size() >= kCompactTrigger && !compact(level)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Crash-safe order: new table on disk -> MANIFEST -> delete inputs.
+bool DB::compact(size_t level) {
     vector<const TableReader*> inputs;
-    for (size_t i = tables_.size(); i > 0; --i) {
-        inputs.push_back(&tables_[i - 1]); // newest first
+    for (size_t i = levels_[level].size(); i > 0; --i) {
+        inputs.push_back(&levels_[level][i - 1]); // newest first
     }
 
-    // drop tombstones: every table is an input, so no older copy can exist anywhere
+    // Tombstones may be dropped only if nothing older exists. Everything in deeper
+    // levels (including tables already in level + 1) is older, so they must all be empty.
+    bool drop_tombstones = true;
+    for (size_t deeper = level + 1; deeper < levels_.size(); deeper++) {
+        if (!levels_[deeper].empty()) {
+            drop_tombstones = false;
+        }
+    }
+
     TableBuilder builder;
     size_t added = 0;
-    if (!merge_tables(inputs, true, builder, added)) {
+    if (!merge_tables(inputs, drop_tombstones, builder, added)) {
         error_ = "compaction: corrupt input table";
         return false;
     }
@@ -241,10 +281,16 @@ bool DB::compact() {
     }
 
     vector<string> old_paths;
-    for (const TableReader& t : tables_) {
+    for (const TableReader& t : levels_[level]) {
         old_paths.push_back(t.path());
     }
-    tables_ = std::move(merged); // inputs now points at destroyed TableReaders
+    levels_[level].clear(); // `inputs` now points at destroyed readers; don't use it past here
+    if (!merged.empty()) {
+        if (levels_.size() == level + 1) {
+            levels_.emplace_back();
+        }
+        levels_[level + 1].push_back(merged[0]);
+    }
 
     if (!write_manifest()) {
         error_ = "compaction: unable to write MANIFEST";
@@ -253,7 +299,7 @@ bool DB::compact() {
 
     for (const string& path : old_paths) {
         error_code ec;
-        filesystem::remove(path, ec); 
+        filesystem::remove(path, ec);
     }
     return true;
 }
@@ -262,8 +308,10 @@ bool DB::compact() {
 bool DB::write_manifest() {
     string text = "next_file " + to_string(next_file_) + "\n";
     text += "last_seq " + to_string(next_seq_ - 1) + "\n";
-    for (const TableReader& t : tables_) {
-        text += "table " + filesystem::path(t.path()).filename().string() + "\n";
+    for (size_t level = 0; level < levels_.size(); level++) {
+        for (const TableReader& t : levels_[level]) {
+            text += "table " + to_string(level) + " " + filesystem::path(t.path()).filename().string() + "\n";
+        }
     }
 
     string final_path = file_path("MANIFEST");
@@ -284,16 +332,18 @@ bool DB::write_manifest() {
 }
 
 // Newest data wins
-// memtable first THEN tables from newest to oldest.
+// memtable first THEN tables from newest to oldest: level 0 newest -> oldest, then level 1, ...
 LookupStatus DB::get(const string& key, string& value_out) const {
     LookupStatus status = mem_.get(key, value_out);
     if (status != LookupStatus::NotFound) {
         return status;
     }
-    for (size_t i = tables_.size(); i > 0; --i) { // reverse order 
-        status = tables_[i - 1].get(key, value_out);
-        if (status != LookupStatus::NotFound) {
-            return status;
+    for (const auto& level : levels_) {
+        for (size_t i = level.size(); i > 0; --i) { // reverse order
+            status = level[i - 1].get(key, value_out);
+            if (status != LookupStatus::NotFound) {
+                return status;
+            }
         }
     }
     return LookupStatus::NotFound;

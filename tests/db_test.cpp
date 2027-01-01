@@ -96,5 +96,29 @@ void run_db_tests() {
         assert(again.open(kWal, kTinyFlush)); // first was destroyed, so the lock is free
     }
 
+    // 5. levels: enough flushes to cascade 0 -> 1 -> 2, every level stays under 4, data survives a restart
+    filesystem::remove_all(kDir);
+    filesystem::create_directories(kDir);
+    {
+        DB db;
+        assert(db.open(kWal, kTinyFlush));
+        for (int i = 0; i < 600; ++i) {
+            assert(db.put("k" + to_string(i % 150), "v" + to_string(i)));
+        }
+        assert(db.level_count() >= 3);
+        for (size_t level = 0; level < db.level_count(); level++) {
+            assert(db.table_count(level) < 4);
+        }
+        assert(sst_files() == static_cast<int>(db.table_count())); // inputs were deleted
+    }
+    {
+        DB db;
+        assert(db.open(kWal, kTinyFlush));
+        assert(db.level_count() >= 3); // levels come back from the MANIFEST
+        for (int i = 450; i < 600; ++i) {
+            assert(db.get("k" + to_string(i % 150), v) == LookupStatus::Found && v == "v" + to_string(i));
+        }
+    }
+
     filesystem::remove_all(kDir);
 }

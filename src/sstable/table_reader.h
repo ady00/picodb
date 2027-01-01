@@ -32,6 +32,8 @@ public:
     };
     // Appends every entry to out, in key order. False if a block is corrupt (used by compaction).
     bool read_all(std::vector<Row>& out) const;
+    // Appends the entries of block i (an index into index()). False if the block is corrupt.
+    bool read_block(size_t i, std::vector<Row>& out) const;
 
     const std::string& path() const { return path_; }
     const std::vector<IndexEntry>& index() const { return index_; }

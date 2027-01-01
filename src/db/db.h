@@ -16,7 +16,8 @@ private:
     bool append(RecordType op, const std::string& key, const std::string& value); // add a record to WAL
     bool flush();                                                                 // memtable -> new .sst, then empty WAL + memtable
     bool write_manifest();
-    bool compact(); // merge every table into one (runs after a flush once there are kCompactTrigger tables)
+    bool compact_levels();      // after a flush: compact every level that has kCompactTrigger tables
+    bool compact(size_t level); // merge all of `level` into one new table at level + 1
     std::string file_path(const std::string& name) const; // name inside the WAL's directory
 
     std::string wal_path_;
@@ -27,9 +28,9 @@ private:
     MemTable mem_; 
     static constexpr size_t kFlushBytes = 4 * 1024 * 1024; // flush the memtable at 4mb roughly
     size_t flush_bytes_ = kFlushBytes;
-    std::vector<TableReader> tables_; // oldest first
+    std::vector<std::vector<TableReader>> levels_;
     uint64_t next_file_ = 1; // next sst #
-    static constexpr size_t kCompactTrigger = 4; // compact once K many tables exist
+    static constexpr size_t kCompactTrigger = 4; // compact a level once it holds this many tables
     int lock_fd_ = -1; // holds the LOCK file's flock for the DB's lifetime
 
 public:
@@ -48,5 +49,7 @@ public:
     LookupStatus get(const std::string& key, std::string& value_out) const; // GET VALUE
 
     std::vector<Record> dump() const; // dump all WAL records in sequence order
-    size_t table_count() const;
+    size_t table_count() const;             // all levels
+    size_t table_count(size_t level) const; // one level (0 if it doesn't exist)
+    size_t level_count() const;
 };

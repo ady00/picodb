@@ -78,7 +78,9 @@ void run_oracle_tests() {
             CHECK(db->open(kWal, kFlush));
             reopens++;
         }
-        CHECK(db->table_count() < 4); // compaction runs at 4 tables (DB::kCompactTrigger)
+        for (size_t level = 0; level < db->level_count(); level++) {
+            CHECK(db->table_count(level) < 4); // a level compacts at 4 tables (DB::kCompactTrigger)
+        }
     }
 
     // final sweep: every key, plus one never written, after one last restart
@@ -88,8 +90,9 @@ void run_oracle_tests() {
     for (int i = 0; i < kKeys; ++i) check_key(*db, oracle, "k" + to_string(i));
     check_key(*db, oracle, "never_written");
 
-    cout << "oracle: " << kOps << " ops, " << reopens << " restarts, " << db->table_count()
-         << " tables, seed " << seed << endl;
+    cout << "oracle: " << kOps << " ops, " << reopens << " restarts, tables per level:";
+    for (size_t level = 0; level < db->level_count(); level++) cout << " " << db->table_count(level);
+    cout << ", seed " << seed << endl;
     db.reset();
     filesystem::remove_all(kDir);
 }
