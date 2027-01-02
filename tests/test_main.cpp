@@ -21,6 +21,7 @@ void run_db_tests();         // defined in tests/db_test.cpp
 void run_oracle_tests();     // defined in tests/oracle_test.cpp
 void run_bloom_tests();      // defined in tests/bloom_test.cpp
 void run_compaction_tests(); // defined in tests/compaction_test.cpp
+void run_iterator_tests();   // defined in tests/iterator_test.cpp
 
 static string read_file(const string& path) {
     ifstream in(path, ios::binary);
@@ -177,6 +178,9 @@ int main() {
 
     // --- sstable (tests/sstable_test.cpp) ---
     run_sstable_tests();
+
+    // --- iterators (tests/iterator_test.cpp) ---
+    run_iterator_tests();
 
     // --- compaction merge (tests/compaction_test.cpp) ---
     run_compaction_tests();

@@ -5,15 +5,13 @@ using namespace std;
 MemTableIterator::MemTableIterator(const map<string, Entry>& entries) : map_(entries), it_(entries.end()) {}
 
 void MemTableIterator::seek(const string& target) {
-    // TODO: it_ = the first entry with key >= target (std::map has a member function for exactly this)
-    (void)target;
-    it_ = map_.end();
+    it_ = map_.lower_bound(target); // first key >= target, or end() if there is none
 }
 
 bool MemTableIterator::valid() const { return it_ != map_.end(); }
 
 void MemTableIterator::next() {
-    // TODO: move it_ forward one entry
+    ++it_;
 }
 
 const string& MemTableIterator::key() const { return it_->first; }

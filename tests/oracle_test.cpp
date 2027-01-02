@@ -70,8 +70,17 @@ void run_oracle_tests() {
         } else if (r < 65) {
             CHECK(db->del(key));
             oracle.erase(key);
-        } else if (r < 99) {
+        } else if (r < 95) {
             check_key(*db, oracle, key);
+        } else if (r < 99) {
+            // SCAN a random range; the map's answer is lower_bound(a) up to upper_bound(b)
+            string a = "k" + to_string(roll(kKeys));
+            string b = "k" + to_string(roll(kKeys));
+            if (b < a) swap(a, b);
+            vector<pair<string, string>> got;
+            CHECK(db->scan(a, b, got));
+            vector<pair<string, string>> want(oracle.lower_bound(a), oracle.upper_bound(b));
+            CHECK(got == want);
         } else {
             db.reset(); // destructor runs: files closed, lock released
             db.emplace();

@@ -6,6 +6,9 @@
 #include <sys/file.h>
 #include <system_error>
 #include <unistd.h>
+#include "db/memtable_iterator.h"
+#include "db/merging_iterator.h"
+#include "db/table_iterator.h"
 #include "sstable/compaction.h"
 #include "sstable/table_builder.h"
 #include "util/file.h"
@@ -311,7 +314,7 @@ bool DB::write_manifest() {
     for (size_t level = 0; level < levels_.size(); level++) {
         for (const TableReader& t : levels_[level]) {
             text += "table " + to_string(level) + " " + filesystem::path(t.path()).filename().string() + "\n";
-        }
+        } // add level of each table to the MANIFEST
     }
 
     string final_path = file_path("MANIFEST");
@@ -347,6 +350,26 @@ LookupStatus DB::get(const string& key, string& value_out) const {
         }
     }
     return LookupStatus::NotFound;
+}
+
+// One iterator per source, in the same newest-to-oldest order as get(), merged into one stream.
+bool DB::scan(const string& start, const string& end, vector<pair<string, string>>& out) const {
+    vector<unique_ptr<Iterator>> children;
+    children.push_back(make_unique<MemTableIterator>(mem_.entries()));
+    for (const auto& level : levels_) {
+        for (size_t i = level.size(); i > 0; --i) {
+            children.push_back(make_unique<TableIterator>(level[i - 1]));
+        }
+    }
+    MergingIterator it(std::move(children));
+
+    // One seek per source, then walk forward; stop at the first key past `end`.
+    for (it.seek(start); it.valid() && it.key() <= end; it.next()) {
+        if (it.type() == RecordType::Put) { // a tombstone means "deleted": never show it
+            out.push_back({it.key(), it.value()});
+        }
+    }
+    return it.ok();
 }
 
 vector<Record> DB::dump() const { return read_log(wal_path_); } // reads the full log in sequential order.

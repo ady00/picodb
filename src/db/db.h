@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "wal/log_writer.h"
 #include "wal/record.h"
@@ -47,6 +48,11 @@ public:
     bool del(const std::string& key);                           // DELETE
 
     LookupStatus get(const std::string& key, std::string& value_out) const; // GET VALUE
+
+    // SCAN: every live key in [start, end] (both ends included), in key order, newest value of each.
+    // False if a table block is corrupt.
+    bool scan(const std::string& start, const std::string& end,
+              std::vector<std::pair<std::string, std::string>>& out) const;
 
     std::vector<Record> dump() const; // dump all WAL records in sequence order
     size_t table_count() const;             // all levels

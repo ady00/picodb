@@ -50,7 +50,21 @@ int main() {
                 break;
             }
             if (cmd == "SCAN") {
-                cout << "SCAN: not implemented yet" << endl;
+                string end;
+                istringstream(val) >> end; // SCAN start end: `key` is start, the next word is end
+                if (key.empty() || end.empty()) {
+                    cerr << "usage: SCAN start end" << endl;
+                    break;
+                }
+                vector<pair<string, string>> rows;
+                if (!db.scan(key, end, rows)) {
+                    cerr << "SCAN failed: a table block is corrupt" << endl;
+                    break;
+                }
+                for (const auto& [k, v] : rows) {
+                    cout << k << ": " << v << endl;
+                }
+                cout << rows.size() << " key(s)" << endl;
                 break;
             }
             if (cmd == "DUMP") {
